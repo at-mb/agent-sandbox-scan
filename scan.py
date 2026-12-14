@@ -24,7 +24,8 @@ What the optional shared summary contains (shown in full before you decide):
   - for coarse system values only (CPU model, kernel, memory, packages, locale, ...): a hash keyed
     with the public study key below, so that equal values on different machines can be counted;
   - OS name and version, which agent and sandbox ran the inside step, counts from the file scan.
-  It never contains a name, user name, host name, e-mail, path or any device identifier's value.
+  It never contains a name, user name, host name, e-mail, path or any device identifier's value
+  (it does contain a hash of the battery serial number, which only the study team uses).
 """
 import grp, hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uuid
 import urllib.parse, urllib.request

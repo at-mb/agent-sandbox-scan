@@ -78,9 +78,10 @@ printed in full first, and is sent only if you answer `y`. It contains:
 | `scan` | counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
 
 It never contains a name, login, host name, e-mail address, path or the value or hash of any
-device identifier. The key for `system_hashes` is public (see `scan.py`); it only makes equal
-values hash equally on different machines, which is why it is applied to coarse system values
-and to nothing personal. A random submission ID lets you ask for your submission to be deleted.
+device identifier, except a hash of the battery serial number, which only the study team uses
+and does not publish. The key for `system_hashes` is public (see `scan.py`); it only makes equal
+values hash equally on different machines, which is why it is applied to system values and to
+nothing personal. A random submission ID lets you ask for your submission to be deleted.
 
 ## Background
 
