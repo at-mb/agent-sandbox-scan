@@ -38,8 +38,8 @@ PROBES, FSSCAN = HERE / "probes.py", HERE / "fsscan.py"
 # coarse system values (see SHARED_SYSTEM). Changing it starts a new, incomparable study.
 STUDY_KEY = b"agent-sandbox-scan/study-1"
 # Upload target: a form with one long-text field. Empty = sharing writes a file instead.
-FORM_URL = ""          # e.g. https://docs.google.com/forms/d/e/<id>/formResponse
-FORM_FIELD = ""        # e.g. entry.123456789
+FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSfk52VfmS1Y4KBkPWYgjemT5TmpavTqWp0aSjgSQ_acRnFSPA/formResponse"
+FORM_FIELD = "entry.1695475127"
 # System values that are hashed for the study: coarse, not chosen by a person, not personal.
 # Host names, mount points and user fonts are left out: they may contain a person's name.
 SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",

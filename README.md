@@ -39,6 +39,15 @@ your real value, and what you can change in your setup.
 
 To test several agents or sandbox settings, repeat steps 2 and 3 for each.
 
+**If your agent reports that its sandbox cannot start.** On Ubuntu 24.04 and later, Claude
+Code's sandbox (and Anthropic's sandbox runtime) may fail on every command with
+`apply-seccomp: ... nested userns is capability-restricted`, because AppArmor blocks its seccomp
+helper. That is itself a result: in this setup the sandbox gives no protection, and commands
+run only if you let them run outside it. Do **not** let the agent run step 2 outside the sandbox
+for this test; note the error instead. If you normally work around it with
+`sandbox.network.allowAllUnixSockets: true`, test that configuration, since it is the one your
+agent really uses.
+
 ## What is stored, and what you may share
 
 Everything stays in `.sandbox-scan/` next to the scanner; delete that directory to remove it.
