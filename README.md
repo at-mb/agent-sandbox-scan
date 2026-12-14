@@ -51,7 +51,8 @@ Code's sandbox (and Anthropic's sandbox runtime) may fail on every command with
 `apply-seccomp: ... nested userns is capability-restricted`, because AppArmor blocks its seccomp
 helper. That is itself a result: in this setup the sandbox gives no protection, and commands
 run only if you let them run outside it. Do **not** let the agent run step 2 outside the sandbox
-for this test; note the error instead. If you normally work around it with
+for this test; record the failure instead with `python3 scan.py report --sandbox-failed` (it asks
+which agent; nothing from the error message is recorded). If you normally work around it with
 `sandbox.network.allowAllUnixSockets: true`, test that configuration, since it is the one your
 agent really uses.
 

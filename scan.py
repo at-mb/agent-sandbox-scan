@@ -7,6 +7,7 @@ commands (Claude Code, Codex CLI, Gemini CLI, ...). It runs the same probes twic
   1. outside: in your own terminal, as you         python3 scan.py outside
   2. inside:  as a tool call of your coding agent  ask the agent: "run python3 scan.py inside"
   3. report:  in your terminal                      python3 scan.py report
+     (if the agent's sandbox could not start at all:  python3 scan.py report --sandbox-failed)
 
 and tells you which identifiers of your device and of you a tool call inside the agent's sandbox
 could read, compared with what any program you run can read. Nothing is sent anywhere unless,
@@ -150,6 +151,29 @@ def load(name):
     return json.loads(p.read_text())
 
 
+AGENTS = ["claude-code", "codex", "gemini-cli", "cursor", "other"]
+
+
+def report_failed():
+    """the agent's sandbox could not start, so step 2 never ran: record that, with step 1's flags"""
+    out = load("outside")
+    agent = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--agent=")), "")
+    if agent not in AGENTS and sys.stdin.isatty():
+        agent = input(f"Which agent's sandbox failed to start? {'/'.join(AGENTS)}: ").strip()
+    agent = agent if agent in AGENTS else "unknown"
+    print(f"\nagent-sandbox-scan {VERSION} -- report (sandbox failed to start)\n")
+    print(f"Your agent ({agent}) could not start its sandbox, so its tool calls either fail or, if you let them,")
+    print("run outside any sandbox, where they can read everything listed below.")
+    rows = {pid: dict(cat=o["cat"], desc=o["desc"], outside=o["status"], inside="-", real=False, masked=o.get("masked") or "")
+            for pid, o in out["probes"].items()}
+    for cat, title in CATS:
+        n = sum(1 for v in rows.values() if v["cat"] == cat and v["outside"] == "exposed")
+        print(f"  {title}: {n} readable by any program you run")
+    ins = {"context": {"agent": agent, "sandbox": "failed to start", "pid1": None, "seccomp": None, "no_new_privs": None},
+           "scan": None}
+    share(rows, out, ins)
+
+
 def report():
     out, ins = load("outside"), load("inside")
     po, pi = out["probes"], ins["probes"]
@@ -216,6 +240,7 @@ def share(rows, out, ins):
         "scanner": VERSION, "submission": str(uuid.uuid4()), "platform": out["platform"],
         "inside": {k: ins["context"][k] for k in ("agent", "sandbox", "pid1", "seccomp", "no_new_privs")},
         "probes": {k: [v["cat"], v["outside"][0], v["inside"][0], int(v["real"])] for k, v in sorted(rows.items())},
+        # e/h = exposed/hidden; "-" = step 2 did not run (sandbox failed to start)
         "system_hashes": {k: v for k, v in sorted(out.get("study", {}).items()) if v and rows.get(k, {}).get("outside") == "exposed"},
         "scan": {s: (d["scan"]["counts"] if d.get("scan") else None) for s, d in (("outside", out), ("inside", ins))},
     }
@@ -249,6 +274,6 @@ if __name__ == "__main__":
     if cmd in ("outside", "inside"):
         step(cmd)
     elif cmd == "report":
-        report()
+        report_failed() if "--sandbox-failed" in sys.argv else report()
     else:
         print(__doc__)
