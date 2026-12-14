@@ -76,7 +76,7 @@ and to nothing personal. A random submission ID lets you ask for your submission
 
 ## Background
 
-The probes come from the study *Sandboxed, Not Anonymous: Fingerprinting Developers Through
-Coding-Agent Tool Calls*, which measured 14 sandbox configurations, including those shipped with
-Claude Code, Codex CLI and Gemini CLI, on one laptop. This scanner lets developers check their own
-setup and, if they wish, add their machine to a multi-host measurement.
+The probes come from a research study of agent sandboxes that measured many sandbox
+configurations, including those shipped with popular coding agents, on one laptop. This scanner
+lets developers check their own setup and, if they wish, add their machine to a multi-host
+measurement.

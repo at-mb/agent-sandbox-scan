@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probes of agent-sandbox-scan (from the study "Sandboxed, Not Anonymous"); run as a tool call.
+"""Probes of agent-sandbox-scan; run as a tool call.
 
 Read-only and standard-library only. For each probe it reports whether the item
 is readable from inside the sandbox, and a salted hash of its value, so runs
