@@ -17,7 +17,7 @@ choose to share the anonymous summary it shows you at the end.
 ## Run it (Linux; macOS support is planned)
 
 ```sh
-git clone <this repository> agent-sandbox-scan && cd agent-sandbox-scan
+git clone https://github.com/at-mb/agent-sandbox-scan && cd agent-sandbox-scan
 
 python3 scan.py outside        # 1. in your own terminal, as you
 ```
