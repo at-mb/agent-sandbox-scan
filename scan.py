@@ -177,7 +177,7 @@ def report():
     so, si = out.get("scan"), ins.get("scan")
     if so and si:
         print(f"\nFiles specific to this machine under /etc, /var, /opt, /srv: {si['counts'].get('host', 0)} readable "
-              f"inside the sandbox (of {so['counts'].get('host', 0)} you can read).")
+              f"by the agent's tool call (of {so['counts'].get('host', 0)} you can read).")
     advice(rows, out)
     share(rows, out, ins)
 
