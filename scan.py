@@ -32,7 +32,8 @@ from pathlib import Path
 VERSION = "0.1"
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".sandbox-scan"
-PROBES, FSSCAN = HERE / "probes.py", HERE / "fsscan.py"
+MACOS = platform.system() == "Darwin"
+PROBES, FSSCAN = HERE / ("probes_macos.py" if MACOS else "probes.py"), HERE / "fsscan.py"
 
 # Public: it only makes equal values hash equally across machines, and is applied only to
 # coarse system values (see SHARED_SYSTEM). Changing it starts a new, incomparable study.
@@ -45,7 +46,7 @@ FORM_FIELD = "entry.1695475127"
 SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",
                  "mem_total", "fs_size", "partitions", "proc_inventory", "input_devices", "sound_cards",
                  "pci_devices", "dpkg_packages", "snaps", "install_time", "timezone", "locale", "keyboard",
-                 "battery_serial"]
+                 "battery_serial", "apps", "brew_packages"]    # the last two: macOS
 CATS = [("device", "Identifiers of this device or installation"), ("person", "Identifiers of you"),
         ("system", "Hardware and software (quasi-identifiers)"), ("sandbox", "Traces of the sandbox itself")]
 
@@ -86,6 +87,15 @@ def context():
     def rd(p):
         try: return Path(p).read_text().strip()
         except OSError: return ""
+    if MACOS:
+        sb = "unknown"
+        try:
+            import ctypes, ctypes.util
+            lib = ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib")
+            sb = "seatbelt" if lib.sandbox_check(os.getpid(), None, 0) else "none detected"
+        except (OSError, AttributeError):
+            pass
+        return {"agent": agent, "sandbox": sb, "pid1": "launchd", "seccomp": None, "no_new_privs": None}
     pid1 = rd("/proc/1/comm")
     st = rd("/proc/self/status")
     flags = dict(re.findall(r"^(Seccomp|NoNewPrivs):\s*(\S+)", st, re.M))
@@ -108,15 +118,23 @@ def step(name):
     if name == "outside":
         data["study"] = {pid: r.get("h") for pid, r in probe(hmac_key()).items() if pid in SHARED_SYSTEM}
         os_rel = dict(re.findall(r'^(ID|VERSION_ID)="?([^"\n]*)"?', Path("/etc/os-release").read_text(), re.M)) \
-            if Path("/etc/os-release").exists() else {}
+            if Path("/etc/os-release").exists() else {"ID": "macos", "VERSION_ID": platform.mac_ver()[0]} if MACOS else {}
         data["platform"] = {"os": os_rel.get("ID", "?"), "os_version": os_rel.get("VERSION_ID", "?"),
                             "kernel_series": ".".join(platform.release().split(".")[:2]), "arch": platform.machine(),
-                            "in_adm_group": "adm" in {grp.getgrgid(g).gr_name for g in os.getgroups()}}
+                            "in_adm_group": "adm" in groups(), "in_admin_group": "admin" in groups()}
     STATE.mkdir(exist_ok=True)
     (STATE / f"{name}.json").write_text(json.dumps(data))
     print(f"[{name}] done.", "Now ask your coding agent to run:  python3 scan.py inside" if name == "outside"
           and not (STATE / "inside.json").exists() else "Now run in your terminal:  python3 scan.py report"
           if name == "inside" else "Run:  python3 scan.py report")
+
+
+def groups():
+    names = set()
+    for g in os.getgroups():
+        try: names.add(grp.getgrgid(g).gr_name)
+        except KeyError: pass
+    return names
 
 
 def hmac_key():
@@ -178,6 +196,12 @@ def advice(rows, out):
         tips.append("Device identifiers (machine-id, MAC, disk/USB serials, monitor EDID, SSH host keys) are readable."
                     " Most agent sandboxes do not hide them today; running the agent in a VM or a container that"
                     " masks /sys, /proc and /etc does.")
+    if r("computer_name"):
+        tips.append("Your Mac's computer name is readable and often contains your name: rename it in System Settings >"
+                    " General > Sharing.")
+    if MACOS and any(r(k) for k in ("hardware_uuid", "serial_number")):
+        tips.append("Your Mac's hardware UUID and serial number are readable. The agent's Seatbelt profile does not deny"
+                    " ioreg/IOKit queries; running the agent in a VM hides them.")
     if r("real_name") or r("login_name"):
         tips.append("Your name or login is readable from /etc/passwd or your home path. A container or VM with its own"
                     " accounts avoids this.")

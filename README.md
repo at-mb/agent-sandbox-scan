@@ -14,7 +14,7 @@ It is a read-only, defensive self-check. It needs Python 3.8+ and nothing else, 
 secrets (keys, tokens and histories are only checked for existence), and sends nothing unless you
 choose to share the anonymous summary it shows you at the end.
 
-## Run it (Linux; macOS support is planned)
+## Run it (Linux and macOS)
 
 ```sh
 git clone https://github.com/at-mb/agent-sandbox-scan && cd agent-sandbox-scan
@@ -38,6 +38,13 @@ The report lists, for each identifier you can read, whether the agent's tool cal
 your real value, and what you can change in your setup.
 
 To test several agents or sandbox settings, repeat steps 2 and 3 for each.
+
+**On macOS** the steps are the same. The scanner reads the hardware UUID, serial number, MAC and
+Bluetooth addresses, volume UUIDs, USB serials and display EDIDs through the usual system tools
+(`ioreg`, `sysctl`, `diskutil`, ...), your remembered Wi-Fi networks (`networksetup`), whether the
+unified log is readable, your computer name, installed apps and Homebrew packages, and whether
+the step ran inside a Seatbelt sandbox. macOS support is new: if a step fails, please send us the
+error message.
 
 **If your agent reports that its sandbox cannot start.** On Ubuntu 24.04 and later, Claude
 Code's sandbox (and Anthropic's sandbox runtime) may fail on every command with
@@ -63,10 +70,10 @@ printed in full first, and is sent only if you answer `y`. It contains:
 
 | Field | Content |
 |---|---|
-| `platform` | OS name and version, kernel series (e.g. `7.0`), architecture, whether you are in the `adm` group |
+| `platform` | OS name and version, kernel series (e.g. `7.0`), architecture, whether you are in the `adm` (Linux) or `admin` (macOS) group |
 | `inside` | which agent and sandbox ran step 2 (e.g. `claude-code`, `bubblewrap`), seccomp / no-new-privileges flags |
 | `probes` | per probe: category, readable outside, readable inside, whether the inside value was your real one |
-| `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list, locale, keyboard layout, ...), so that the study can count how many machines share them |
+| `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list or installed apps, locale, keyboard layout, ...), so that the study can count how many machines share them |
 | `scan` | counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
 
 It never contains a name, login, host name, e-mail address, path or the value or hash of any
