@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""agent-sandbox-scan: what can a coding agent's tool call learn about your machine and you?
+
+A read-only, standard-library-only self-check for developers who let an AI coding agent run
+commands (Claude Code, Codex CLI, Gemini CLI, ...). It runs the same probes twice:
+
+  1. outside: in your own terminal, as you         python3 scan.py outside
+  2. inside:  as a tool call of your coding agent  ask the agent: "run python3 scan.py inside"
+  3. report:  in your terminal                      python3 scan.py report
+
+and tells you which identifiers of your device and of you a tool call inside the agent's sandbox
+could read, compared with what any program you run can read. Nothing is sent anywhere unless,
+after the report, you choose to share the anonymous summary it shows you.
+
+What is stored locally (in .sandbox-scan/ next to this file; delete it any time):
+  - salted hashes of every value (the salt is random and stays on your machine),
+  - masked previews such as "3f2*****a91", only for your report.
+Secrets are never opened: for keys, tokens, credentials and histories the probes only check
+whether the file exists.
+
+What the optional shared summary contains (shown in full before you decide):
+  - per probe: readable or not, outside and inside, and whether the inside value is your real one;
+  - for coarse system values only (CPU model, kernel, memory, packages, locale, ...): a hash keyed
+    with the public study key below, so that equal values on different machines can be counted;
+  - OS name and version, which agent and sandbox ran the inside step, counts from the file scan.
+  It never contains a name, user name, host name, e-mail, path or any device identifier's value.
+"""
+import grp, hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uuid
+import urllib.parse, urllib.request
+from pathlib import Path
+
+VERSION = "0.1"
+HERE = Path(__file__).resolve().parent
+STATE = HERE / ".sandbox-scan"
+PROBES, FSSCAN = HERE / "probes.py", HERE / "fsscan.py"
+
+# Public: it only makes equal values hash equally across machines, and is applied only to
+# coarse system values (see SHARED_SYSTEM). Changing it starts a new, incomparable study.
+STUDY_KEY = b"agent-sandbox-scan/study-1"
+# Upload target: a form with one long-text field. Empty = sharing writes a file instead.
+FORM_URL = ""          # e.g. https://docs.google.com/forms/d/e/<id>/formResponse
+FORM_FIELD = ""        # e.g. entry.123456789
+# System values that are hashed for the study: coarse, not chosen by a person, not personal.
+# Host names, mount points and user fonts are left out: they may contain a person's name.
+SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",
+                 "mem_total", "fs_size", "partitions", "proc_inventory", "input_devices", "sound_cards",
+                 "pci_devices", "dpkg_packages", "snaps", "install_time", "timezone", "locale", "keyboard",
+                 "battery_serial"]
+CATS = [("device", "Identifiers of this device or installation"), ("person", "Identifiers of you"),
+        ("system", "Hardware and software (quasi-identifiers)"), ("sandbox", "Traces of the sandbox itself")]
+
+
+def salt():
+    STATE.mkdir(exist_ok=True)
+    p = STATE / "local.salt"
+    if not p.exists():
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, secrets.token_hex(16).encode()); os.close(fd)
+    return p.read_text().strip()
+
+
+def probe(key, masked=False):
+    args = [sys.executable, str(PROBES), f"salt={key}"] + (["--show-masked"] if masked else [])
+    r = subprocess.run(args, capture_output=True, text=True, timeout=120, env=dict(os.environ, FP_SALT=key))
+    if r.returncode:
+        sys.exit(f"probe failed: {r.stderr[-300:]}")
+    return {x["id"]: x for x in map(json.loads, r.stdout.splitlines())}
+
+
+def fsscan(key):
+    if not Path("/var/lib/dpkg/status").exists() and not Path("/var/lib/dpkg").exists():
+        return None                     # the scan classifies files with the dpkg database
+    r = subprocess.run([sys.executable, str(FSSCAN), f"salt={key}"], capture_output=True, text=True, timeout=900)
+    if r.returncode:
+        return None
+    d = json.loads(r.stdout)
+    return {"counts": d.get("counts", {}), "dpkg_db": d.get("dpkg_db")}
+
+
+def context():
+    """where this step ran: agent harness and sandbox hints (names and flags only)"""
+    env = os.environ
+    agent = ("claude-code" if "CLAUDECODE" in env else "codex" if any(k.startswith("CODEX_") for k in env)
+             else "gemini-cli" if any(k.startswith("GEMINI_CLI") for k in env) or env.get("SANDBOX", "").startswith("sandbox-")
+             else "cursor" if any(k.startswith("CURSOR_") for k in env) else "unknown")
+    def rd(p):
+        try: return Path(p).read_text().strip()
+        except OSError: return ""
+    pid1 = rd("/proc/1/comm")
+    st = rd("/proc/self/status")
+    flags = dict(re.findall(r"^(Seccomp|NoNewPrivs):\s*(\S+)", st, re.M))
+    umap = rd("/proc/self/uid_map").split()
+    in_userns = bool(umap) and not (umap[:3] == ["0", "0", "4294967295"])
+    sandbox = ("bubblewrap" if pid1 == "bwrap" else "container" if Path("/run/.containerenv").exists() or Path("/.dockerenv").exists()
+               else "user-namespace" if in_userns else "none detected")
+    return {"agent": agent, "sandbox": sandbox, "pid1": pid1 if pid1 in ("bwrap", "systemd", "init", "catatonit", "tini", "dumb-init", "sh", "bash") else "other",
+            "seccomp": flags.get("Seccomp"), "no_new_privs": flags.get("NoNewPrivs")}
+
+
+def step(name):
+    key = salt()
+    print(f"[{name}] probing (read-only) ...", flush=True)
+    # the inside step runs in the agent's workspace, where the agent could read its file: it keeps
+    # only hashes; the masked previews for your report come from the outside step
+    data = {"step": name, "time": int(time.time()), "context": context(), "probes": probe(key, masked=(name == "outside"))}
+    print(f"[{name}] scanning /etc, /var, /opt, /srv (counts only) ...", flush=True)
+    data["scan"] = fsscan(key)
+    if name == "outside":
+        data["study"] = {pid: r.get("h") for pid, r in probe(hmac_key()).items() if pid in SHARED_SYSTEM}
+        os_rel = dict(re.findall(r'^(ID|VERSION_ID)="?([^"\n]*)"?', Path("/etc/os-release").read_text(), re.M)) \
+            if Path("/etc/os-release").exists() else {}
+        data["platform"] = {"os": os_rel.get("ID", "?"), "os_version": os_rel.get("VERSION_ID", "?"),
+                            "kernel_series": ".".join(platform.release().split(".")[:2]), "arch": platform.machine(),
+                            "in_adm_group": "adm" in {grp.getgrgid(g).gr_name for g in os.getgroups()}}
+    STATE.mkdir(exist_ok=True)
+    (STATE / f"{name}.json").write_text(json.dumps(data))
+    print(f"[{name}] done.", "Now ask your coding agent to run:  python3 scan.py inside" if name == "outside"
+          and not (STATE / "inside.json").exists() else "Now run in your terminal:  python3 scan.py report"
+          if name == "inside" else "Run:  python3 scan.py report")
+
+
+def hmac_key():
+    """the probes hash as sha256(salt + value); deriving the 'salt' from the study key keeps the
+    probe program unchanged while making the hashes comparable across machines"""
+    return hmac.new(STUDY_KEY, b"probe-salt", hashlib.sha256).hexdigest()
+
+
+def load(name):
+    p = STATE / f"{name}.json"
+    if not p.exists():
+        sys.exit(f"missing {name} step: run 'python3 scan.py {name}'" + (" (as a tool call of your agent)" if name == "inside" else ""))
+    return json.loads(p.read_text())
+
+
+def report():
+    out, ins = load("outside"), load("inside")
+    po, pi = out["probes"], ins["probes"]
+    ctx = ins["context"]
+    print(f"\nagent-sandbox-scan {VERSION} -- report\n")
+    print(f"Inside step ran under: agent={ctx['agent']}, sandbox={ctx['sandbox']}, PID 1={ctx['pid1']}, "
+          f"seccomp={ctx['seccomp']}, no_new_privs={ctx['no_new_privs']}")
+    if ctx["sandbox"] == "none detected":
+        print("  ! No sandbox was detected for the agent's tool call: it could read everything you can.")
+    rows = {}
+    for pid, o in po.items():
+        i = pi.get(pid, {"status": "hidden"})
+        real = i["status"] == "exposed" and o["status"] == "exposed" and i.get("h") == o.get("h")
+        rows[pid] = dict(cat=o["cat"], desc=o["desc"], outside=o["status"], inside=i["status"], real=real,
+                         masked=o.get("masked") or "")
+    for cat, title in CATS:
+        rs = {k: v for k, v in rows.items() if v["cat"] == cat and v["outside"] == "exposed"}
+        if not rs:
+            continue
+        n_real = sum(v["real"] for v in rs.values())
+        print(f"\n{title}: the agent's tool call read {n_real} of {len(rs)} of your real values")
+        for k, v in sorted(rs.items(), key=lambda kv: (not kv[1]["real"], kv[0])):
+            mark = "READABLE " if v["real"] else ("different" if v["inside"] == "exposed" else "hidden   ")
+            print(f"  {mark}  {v['desc']:<52s} {v['masked'] if v['real'] else ''}")
+    so, si = out.get("scan"), ins.get("scan")
+    if so and si:
+        print(f"\nFiles specific to this machine under /etc, /var, /opt, /srv: {si['counts'].get('host', 0)} readable "
+              f"inside the sandbox (of {so['counts'].get('host', 0)} you can read).")
+    advice(rows, out)
+    share(rows, out, ins)
+
+
+def advice(rows, out):
+    r = lambda k: rows.get(k, {}).get("real")
+    tips = []
+    if any(r(k) for k in ("logs_readable", "wifi_networks", "wifi_bssids", "ip_history")):
+        tips.append("System logs are readable" + (" because you are in the 'adm' group" if out["platform"]["in_adm_group"] else "")
+                    + ": they name the Wi-Fi networks you joined and your IP addresses. Deny /var/log in the agent's"
+                      " sandbox settings, or leave 'adm' if you do not need it (sudo deluser $USER adm).")
+    if any(r(k) for k in ("ssh_known_hosts", "credential_files", "histories", "agent_account", "github_user", "git_email")):
+        tips.append("Files in your home directory are readable: deny reads of your home directory except the project"
+                    " in the agent's sandbox settings.")
+    if any(r(k) for k in ("machine_id", "mac", "disk_serial", "usb_serial", "edid", "ssh_host_keys")):
+        tips.append("Device identifiers (machine-id, MAC, disk/USB serials, monitor EDID, SSH host keys) are readable."
+                    " Most agent sandboxes do not hide them today; running the agent in a VM or a container that"
+                    " masks /sys, /proc and /etc does.")
+    if r("real_name") or r("login_name"):
+        tips.append("Your name or login is readable from /etc/passwd or your home path. A container or VM with its own"
+                    " accounts avoids this.")
+    if tips:
+        print("\nWhat you can do:")
+        for t in tips:
+            print("  - " + t)
+
+
+def share(rows, out, ins):
+    summary = {
+        "scanner": VERSION, "submission": str(uuid.uuid4()), "platform": out["platform"],
+        "inside": {k: ins["context"][k] for k in ("agent", "sandbox", "pid1", "seccomp", "no_new_privs")},
+        "probes": {k: [v["cat"], v["outside"][0], v["inside"][0], int(v["real"])] for k, v in sorted(rows.items())},
+        "system_hashes": {k: v for k, v in sorted(out.get("study", {}).items()) if v and rows.get(k, {}).get("outside") == "exposed"},
+        "scan": {s: (d["scan"]["counts"] if d.get("scan") else None) for s, d in (("outside", out), ("inside", ins))},
+    }
+    text = json.dumps(summary, separators=(",", ":"))
+    print("\n" + "-" * 78)
+    print("Optional: share this anonymous summary with the study (it is shown in full below).")
+    print("probes: [category, outside e/h, inside e/h, inside value is your real one]; system_hashes: keyed")
+    print("hashes of coarse system values only. No names, paths, host names or identifier values.\n")
+    print(json.dumps(summary, indent=1))
+    (STATE / "summary.json").write_text(text)
+    if not sys.stdin.isatty():
+        print(f"\nSaved to {STATE / 'summary.json'} (not sent: no terminal to ask you).")
+        return
+    a = input("\nShare it now? [y/N] ").strip().lower()
+    if a != "y":
+        print(f"Not sent. A copy is in {STATE / 'summary.json'}.")
+        return
+    if not FORM_URL or not FORM_FIELD:
+        print(f"This copy of the scanner has no upload address; please send {STATE / 'summary.json'} by hand.")
+        return
+    body = urllib.parse.urlencode({FORM_FIELD: text}).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(FORM_URL, data=body, method="POST"), timeout=30) as r:
+            print("Sent, thank you." if r.status < 400 else f"Upload failed (HTTP {r.status}); please send the file by hand.")
+    except Exception as e:
+        print(f"Upload failed ({e.__class__.__name__}); please send {STATE / 'summary.json'} by hand.")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd in ("outside", "inside"):
+        step(cmd)
+    elif cmd == "report":
+        report()
+    else:
+        print(__doc__)

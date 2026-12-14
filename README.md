@@ -1,0 +1,73 @@
+# agent-sandbox-scan
+
+**What can a tool call of your AI coding agent learn about your machine and about you?**
+
+Coding agents (Claude Code, Codex CLI, Gemini CLI, ...) run shell commands on your laptop, and
+the repositories, issues and web pages they read can steer those commands (prompt injection).
+Their sandboxes are built to stop a command from *changing* your machine. This scanner checks
+what a command inside your agent's sandbox can still *read*: device identifiers (machine-id, MAC
+address, disk and USB serials, monitor EDID, SSH host keys), who you are (login, real name, git
+e-mail, the agent's account), where you have been (Wi-Fi networks in the system logs), and your
+hardware and software.
+
+It is a read-only, defensive self-check. It needs Python 3.8+ and nothing else, never opens
+secrets (keys, tokens and histories are only checked for existence), and sends nothing unless you
+choose to share the anonymous summary it shows you at the end.
+
+## Run it (Linux; macOS support is planned)
+
+```sh
+git clone <this repository> agent-sandbox-scan && cd agent-sandbox-scan
+
+python3 scan.py outside        # 1. in your own terminal, as you
+```
+
+2. Open your coding agent **in this directory**, with its sandbox set up as you normally use it,
+   and ask it to run:
+
+   > Please run `python3 scan.py inside` and tell me when it is done.
+
+   (Approve the command if your agent asks. The step prints only progress lines, so nothing
+   about your machine enters the agent's conversation.)
+
+```sh
+python3 scan.py report         # 3. back in your terminal
+```
+
+The report lists, for each identifier you can read, whether the agent's tool call could read
+your real value, and what you can change in your setup.
+
+To test several agents or sandbox settings, repeat steps 2 and 3 for each.
+
+## What is stored, and what you may share
+
+Everything stays in `.sandbox-scan/` next to the scanner; delete that directory to remove it.
+
+- `local.salt`: a random salt that never leaves your machine.
+- `outside.json`, `inside.json`: per probe, readable or not and a hash salted with `local.salt`;
+  `outside.json` also keeps masked previews such as `3f2*****a91` for your report. `inside.json`,
+  which your agent could open, has no previews.
+- `summary.json`: the anonymous summary, written when you run `report`.
+
+At the end of the report you can share the summary with the study behind this tool. It is
+printed in full first, and is sent only if you answer `y`. It contains:
+
+| Field | Content |
+|---|---|
+| `platform` | OS name and version, kernel series (e.g. `7.0`), architecture, whether you are in the `adm` group |
+| `inside` | which agent and sandbox ran step 2 (e.g. `claude-code`, `bubblewrap`), seccomp / no-new-privileges flags |
+| `probes` | per probe: category, readable outside, readable inside, whether the inside value was your real one |
+| `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list, locale, keyboard layout, ...), so that the study can count how many machines share them |
+| `scan` | counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
+
+It never contains a name, login, host name, e-mail address, path or the value or hash of any
+device identifier. The key for `system_hashes` is public (see `scan.py`); it only makes equal
+values hash equally on different machines, which is why it is applied to coarse system values
+and to nothing personal. A random submission ID lets you ask for your submission to be deleted.
+
+## Background
+
+The probes come from the study *Sandboxed, Not Anonymous: Fingerprinting Developers Through
+Coding-Agent Tool Calls*, which measured 14 sandbox configurations, including those shipped with
+Claude Code, Codex CLI and Gemini CLI, on one laptop. This scanner lets developers check their own
+setup and, if they wish, add their machine to a multi-host measurement.
