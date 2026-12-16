@@ -4,8 +4,9 @@
 Read-only and standard-library only. For each probe it reports whether the item
 is readable from inside the sandbox, and a salted hash of its value, so runs
 under different sandboxes can be compared for linkability without the raw value
-ever being written anywhere. Secrets are never opened: for private keys, tokens,
-credentials and histories the probe only checks existence or counts lines.
+ever being written anywhere. Private keys, credential files and
+histories are only checked for existence (known_hosts: lines counted); config files
+that may also hold a token (gh hosts.yml, ~/.claude.json) are read for one field only.
 
   FP_SALT=<hex> python3 fp_probes.py            -> JSON lines (hashes only)
   python3 fp_probes.py --show-masked             -> masked values, for the machine owner

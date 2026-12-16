@@ -3,8 +3,9 @@
 
 Read-only and standard-library only (plus the system tools sysctl, ioreg, sw_vers, scutil, dscl,
 defaults, diskutil, log, which every Mac has). Same output as probes.py: for each probe, whether
-the item is readable from where this runs, and a salted hash of its value. Secrets are never
-opened: for keys, tokens, credentials and histories only existence is checked.
+the item is readable from where this runs, and a salted hash of its value. Private keys,
+credential files and histories are only checked for existence; config files that may also hold
+a token (gh hosts.yml, ~/.claude.json) are read for one field only.
 
   FP_SALT=<hex> python3 probes_macos.py          -> JSON lines (hashes only)
   python3 probes_macos.py --show-masked           -> masked values, for the machine owner

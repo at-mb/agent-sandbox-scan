@@ -20,8 +20,10 @@ after the report, you choose to share the anonymous summary it shows you.
 What is stored locally (in .sandbox-scan/ next to this file; delete it any time):
   - salted hashes of every value (the salt is random and stays on your machine),
   - masked previews such as "3f2*****a91", only for your report.
-Secrets are never opened: for keys, tokens, credentials and histories the probes only check
-whether the file exists.
+Private keys, credential files and histories are only checked for existence. A few files that may
+also hold a secret are read for one field (gh hosts.yml: the login; ~/.claude.json: the account
+e-mail), and on Linux the file scan reads every readable file under /etc, /var, /opt, /srv to
+checksum it, keeping only counts. No content is printed or stored, only hashes, masks and counts.
 
 What the optional shared summary contains (shown in full before you decide):
   - per probe: readable or not, outside and inside, and whether the inside value is your real one;

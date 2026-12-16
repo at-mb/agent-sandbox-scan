@@ -4,7 +4,8 @@
 Read-only and standard-library only (winreg, ctypes, plus the system tools ipconfig, whoami and
 wevtutil that every Windows has; PowerShell only as a fallback). Same output as probes.py: for
 each probe, whether the item is readable from where this runs, and a salted hash of its value.
-Secrets are never opened: for keys, tokens, credentials and histories only existence is checked.
+Private keys, credential files and histories are only checked for existence; config files that may
+also hold a token (gh hosts.yml, .claude.json) are read for one field only.
 
   FP_SALT=<hex> python probes_windows.py          -> JSON lines (hashes only)
   python probes_windows.py --show-masked           -> masked values, for the machine owner

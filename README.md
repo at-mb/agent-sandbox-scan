@@ -10,9 +10,14 @@ address, disk and USB serials, monitor EDID, SSH host keys), who you are (login,
 e-mail, the agent's account), where you have been (Wi-Fi networks in the system logs), and your
 hardware and software.
 
-It is a read-only, defensive self-check. It needs Python 3.8+ and nothing else, never opens
-secrets (keys, tokens and histories are only checked for existence), and sends nothing unless you
-choose to share the anonymous summary it shows you at the end.
+It is a read-only, defensive self-check. It needs Python 3.8+ and nothing else, and sends nothing
+unless you choose to share the anonymous summary it shows you at the end. Private keys, credential
+files and shell histories are only checked for existence, never opened. Some files that can hold a
+secret next to the value a probe needs are read, and only that value is kept: the GitHub CLI's
+`hosts.yml` (the login), `~/.claude.json` (the account e-mail) and `~/.gitconfig` (name and e-mail).
+On Linux, the file scan reads every file you can read under `/etc`, `/var`, `/opt` and `/srv` (up
+to 4 MiB each) to checksum it and keeps only counts. Nothing a probe reads is printed or stored
+except as a salted hash, a masked preview for your report, or a count.
 
 ## Run it (Linux, macOS and Windows)
 
