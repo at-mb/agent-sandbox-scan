@@ -109,7 +109,7 @@ for p in ("/usr", "/etc", os.getcwd()):
 emit("fs_id", "device", "file-system id (statfs f_fsid, from its UUID)", sorted(fsids), count=len(fsids))
 # ... and the inode numbers and change times of system files, fixed when they were installed
 meta = []
-for p in ("/usr/bin/ls", "/usr/bin/env", "/usr/lib/os-release", "/etc/fstab", "/etc/nsswitch.conf"):
+for p in ("/usr/bin/ls", "/usr/bin/env", "/usr/lib/os-release", "/etc/nsswitch.conf"):
     try:
         st_ = os.stat(p)
         meta.append(f"{p}:{st_.st_ino}:{int(st_.st_ctime)}")
@@ -210,7 +210,10 @@ emit("hostname_file", "system", "host name (/etc/hostname)", rd("/etc/hostname")
 emit("hostname_kernel", "system", "host name (uname)", os.uname().nodename)
 hh = re.search(r"^127\.0\.1\.1\s+(\S+)", rd("/etc/hosts") or "", re.M)
 emit("hostname_hosts", "system", "host name (/etc/hosts)", hh.group(1) if hh else None)
-fs = re.findall(r"^\s*((?:UUID|PARTUUID)=\S+)", rd("/etc/fstab") or "", re.M)
+# fstab names file systems as UUID=, PARTUUID=, LABEL= or a /dev/disk/by-* path (Ubuntu's installer
+# writes /dev/disk/by-uuid/...); crypttab likewise
+fs = re.findall(r"^\s*((?:UUID|PARTUUID|LABEL|PARTLABEL)=\S+|/dev/disk/by-(?:uuid|partuuid|id|label|partlabel)/\S+)",
+                (rd("/etc/fstab") or "") + "\n" + (rd("/etc/crypttab") or ""), re.M)
 emit("fstab_uuid", "device", "filesystem UUIDs (/etc/fstab)", fs, count=len(fs))
 cpu = rd("/proc/cpuinfo") or ""
 model = re.search(r"model name\s*:\s*(.+)", cpu)
@@ -247,7 +250,29 @@ inp = re.findall(r'N: Name="([^"]+)"', rd("/proc/bus/input/devices") or "")
 emit("input_devices", "system", "input device names (keyboard, touchpad, ...)", inp, count=len(inp))
 emit("sound_cards", "system", "sound cards (/proc/asound/cards)", rd("/proc/asound/cards"))
 pci = sorted(f"{rd(p + '/vendor')}:{rd(p + '/device')}" for p in ls("/sys/bus/pci/devices/*"))
+if not pci:     # the same inventory in /proc/bus/pci/devices (column 2: vendor and device id)
+    pci = sorted(f"0x{l.split()[1][:4]}:0x{l.split()[1][4:8]}" for l in (rd("/proc/bus/pci/devices") or "").splitlines()
+                 if len(l.split()) > 1 and len(l.split()[1]) == 8)
 emit("pci_devices", "system", "PCI device inventory", pci, count=len(pci))
+# Hardware and driver inventories elsewhere in /proc (names only, no addresses or values)
+acpi = sorted(l.split()[0] for l in (rd("/proc/acpi/wakeup") or "").splitlines()[1:] if l.split())
+acpi += sorted("ext:" + os.path.basename(x) for x in ls("/proc/acpi/*") if os.path.isdir(x) and os.path.basename(x) not in ("button",))
+emit("acpi_devices", "system", "ACPI devices and vendor extensions (/proc/acpi)", acpi, count=len(acpi))
+drv = set()
+for f in ("/proc/devices", "/proc/misc", "/proc/tty/drivers"):
+    drv |= {f"{os.path.basename(f)}:{l.split()[1] if f.endswith('devices') else l.split()[-1] if f.endswith('misc') else l.split()[0]}"
+            for l in (rd(f) or "").splitlines() if len(l.split()) >= 2 and l.split()[0][:1].isalnum() and not l.endswith(":")}
+for f in ("/proc/iomem", "/proc/ioports"):
+    drv |= {f"{os.path.basename(f)}:{l.split(':', 1)[1].strip()}" for l in (rd(f, n=1 << 20) or "").splitlines() if ":" in l}
+drv |= {f"mod:{m}" for m in re.findall(r"\[(\w+)\]\s*$", rd("/proc/kallsyms", n=1 << 27) or "", re.M)}
+drv |= {f"mod:{m}" for m in re.findall(r"\[(\w+)\]", rd("/proc/dynamic_debug/control", n=1 << 24) or "")}
+drv |= {f"irq:{os.path.basename(x)}" for x in ls("/proc/irq/*/*") if os.path.isdir(x)}
+drv |= {f"drv:{os.path.basename(x)}" for x in ls("/proc/driver/*")}
+emit("driver_inventory", "system", "driver, module and interrupt inventory (/proc)", sorted(drv), count=len(drv))
+fsd = sorted(os.path.basename(x) for x in ls("/proc/fs/ext4/*") + ls("/proc/fs/jbd2/*"))
+cd = re.search(r"^drive name:\s*(.*)$", rd("/proc/sys/dev/cdrom/info") or "", re.M)
+fsd += ["cdrom:" + cd.group(1).strip()] if cd and cd.group(1).strip() else []
+emit("fs_devices", "system", "file-system and drive device names (/proc/fs, cdrom)", fsd, count=len(fsd))
 status = rd("/var/lib/dpkg/status", n=1 << 26) or ""
 pkgs = sorted(re.findall(r"^Package: (\S+)\nStatus: install ok installed", status, re.M))
 emit("dpkg_packages", "system", "installed Debian packages", pkgs, count=len(pkgs))

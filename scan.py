@@ -30,14 +30,15 @@ What the optional shared summary contains (shown in full before you decide):
   - for coarse system values only (CPU model, kernel, memory, packages, locale, ...): a hash keyed
     with the public study key below, so that equal values on different machines can be counted;
   - OS name and version, which agent and sandbox ran the inside step, counts from the file scan.
-  It never contains a name, user name, host name, e-mail, path or any device identifier's value
-  (it does contain a hash of the battery serial number, which only the study team uses).
+  It never contains a name, user name, host name, e-mail, path or any device identifier's value or
+  hash. Because the key is public, a value with few possible values can be recovered from its
+  hash by trying them all; only coarse values that many machines share are hashed.
 """
 import hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uuid
 import urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "0.2"
+VERSION = "0.3"
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".sandbox-scan"
 MACOS = platform.system() == "Darwin"
@@ -62,7 +63,8 @@ FORM_FIELD = "entry.1695475127"
 SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",
                  "mem_total", "fs_size", "partitions", "proc_inventory", "input_devices", "sound_cards",
                  "pci_devices", "dpkg_packages", "snaps", "install_time", "timezone", "locale", "keyboard",
-                 "battery_serial", "apps", "brew_packages", "appx_packages"]
+                 "apps", "brew_packages", "appx_packages"]
+                 # 0.3: battery_serial dropped (a 4-digit value is recoverable from a public-key hash)
                  # apps: macOS and Windows; brew_packages: macOS; appx_packages: Windows
 CATS = [("device", "Identifiers of this device or installation"), ("person", "Identifiers of you"),
         ("system", "Hardware and software (quasi-identifiers)"), ("sandbox", "Traces of the sandbox itself")]
