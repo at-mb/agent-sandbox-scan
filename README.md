@@ -14,7 +14,7 @@ It is a read-only, defensive self-check. It needs Python 3.8+ and nothing else, 
 secrets (keys, tokens and histories are only checked for existence), and sends nothing unless you
 choose to share the anonymous summary it shows you at the end.
 
-## Run it (Linux and macOS)
+## Run it (Linux, macOS and Windows)
 
 ```sh
 git clone https://github.com/at-mb/agent-sandbox-scan && cd agent-sandbox-scan
@@ -46,6 +46,30 @@ unified log is readable, your computer name, installed apps and Homebrew package
 the step ran inside a Seatbelt sandbox. macOS support is new: if a step fails, please send us the
 error message.
 
+**On Windows** type `python` (or `py`) instead of `python3`, in PowerShell or the Command Prompt:
+
+```powershell
+git clone https://github.com/at-mb/agent-sandbox-scan; cd agent-sandbox-scan
+python scan.py outside         # 1. as you
+#                                2. ask your agent: "Please run `python scan.py inside`"
+python scan.py report          # 3. as you
+```
+
+The scanner reads the registry (MachineGuid, product and telemetry IDs, USB devices and monitors
+ever connected, the networks this PC joined and the MAC addresses of their routers, your Microsoft
+or work account, the accounts with a profile on this PC), the firmware tables (system UUID and
+serial numbers, memory module serials), disk serial numbers, your account SID, and whether the
+step ran with a restricted token, low integrity or in an AppContainer. It needs no administrator
+rights and uses only Python's standard library and Windows' own `ipconfig`, `whoami` and
+`wevtutil`. Windows support is new and has not yet been run on many machines: if a step fails,
+please send us the error message.
+
+**If your agent runs in WSL** (Claude Code on Windows, for example): clone the scanner into a
+Windows folder, run steps 1 and 3 in Windows as above, and ask the agent in WSL to run
+`python3 scan.py inside` on the same folder (it appears under `/mnt/c/...`). The report then shows
+which of your Windows identifiers a tool call in WSL can still read: WSL can start Windows
+programs such as `reg.exe` and read the `C:` drive unless you turn that off.
+
 **If your agent reports that its sandbox cannot start.** On Ubuntu 24.04 and later, Claude
 Code's sandbox (and Anthropic's sandbox runtime) may fail on every command with
 `apply-seccomp: ... nested userns is capability-restricted`, because AppArmor blocks its seccomp
@@ -71,11 +95,12 @@ printed in full first, and is sent only if you answer `y`. It contains:
 
 | Field | Content |
 |---|---|
-| `platform` | OS name and version, kernel series (e.g. `7.0`), architecture, whether you are in the `adm` (Linux) or `admin` (macOS) group |
-| `inside` | which agent and sandbox ran step 2 (e.g. `claude-code`, `bubblewrap`), seccomp / no-new-privileges flags |
+| `platform` | OS name and version, kernel series (e.g. `7.0`; the build number on Windows), architecture, whether you are in the `adm` (Linux), `admin` (macOS) or Administrators (Windows) group, whether it ran in WSL |
+| `inside` | which agent, sandbox and OS ran step 2 (e.g. `claude-code`, `bubblewrap`, `linux`), seccomp / no-new-privileges flags |
+| `inside_wsl` | only if step 2 ran in WSL and step 1 in Windows: whether the tool call could start Windows programs and read the `C:` drive |
 | `probes` | per probe: category, readable outside, readable inside, whether the inside value was your real one |
 | `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list or installed apps, locale, keyboard layout, ...), so that the study can count how many machines share them |
-| `scan` | counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
+| `scan` | Linux only: counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
 
 It never contains a name, login, host name, e-mail address, path or the value or hash of any
 device identifier, except a hash of the battery serial number, which only the study team uses

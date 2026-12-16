@@ -9,6 +9,10 @@ commands (Claude Code, Codex CLI, Gemini CLI, ...). It runs the same probes twic
   3. report:  in your terminal                      python3 scan.py report
      (if the agent's sandbox could not start at all:  python3 scan.py report --sandbox-failed)
 
+On Windows, type `python` (or `py`) instead of `python3`. If your agent runs in WSL, run step 1
+in Windows and let the agent run step 2 in WSL with python3 on the same folder: the report then
+shows which Windows identifiers still reach a tool call in WSL.
+
 and tells you which identifiers of your device and of you a tool call inside the agent's sandbox
 could read, compared with what any program you run can read. Nothing is sent anywhere unless,
 after the report, you choose to share the anonymous summary it shows you.
@@ -27,15 +31,23 @@ What the optional shared summary contains (shown in full before you decide):
   It never contains a name, user name, host name, e-mail, path or any device identifier's value
   (it does contain a hash of the battery serial number, which only the study team uses).
 """
-import grp, hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uuid
+import hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uuid
 import urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "0.1"
+VERSION = "0.2"
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".sandbox-scan"
 MACOS = platform.system() == "Darwin"
-PROBES, FSSCAN = HERE / ("probes_macos.py" if MACOS else "probes.py"), HERE / "fsscan.py"
+WINDOWS = os.name == "nt"
+WSL = platform.system() == "Linux" and ("microsoft" in platform.release().lower() or "WSL_DISTRO_NAME" in os.environ)
+PROBES = HERE / ("probes_macos.py" if MACOS else "probes_windows.py" if WINDOWS else "probes.py")
+FSSCAN, WSL_PROBES = HERE / "fsscan.py", HERE / "probes_wsl.py"
+PY = "python" if WINDOWS else "python3"         # how the user starts Python, for the printed instructions
+if WINDOWS:
+    for _s in (sys.stdout, sys.stderr):           # names with any characters must not crash the report
+        try: _s.reconfigure(errors="replace")
+        except (AttributeError, ValueError): pass
 
 # Public: it only makes equal values hash equally across machines, and is applied only to
 # coarse system values (see SHARED_SYSTEM). Changing it starts a new, incomparable study.
@@ -48,7 +60,8 @@ FORM_FIELD = "entry.1695475127"
 SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",
                  "mem_total", "fs_size", "partitions", "proc_inventory", "input_devices", "sound_cards",
                  "pci_devices", "dpkg_packages", "snaps", "install_time", "timezone", "locale", "keyboard",
-                 "battery_serial", "apps", "brew_packages"]    # the last two: macOS
+                 "battery_serial", "apps", "brew_packages", "appx_packages"]
+                 # apps: macOS and Windows; brew_packages: macOS; appx_packages: Windows
 CATS = [("device", "Identifiers of this device or installation"), ("person", "Identifiers of you"),
         ("system", "Hardware and software (quasi-identifiers)"), ("sandbox", "Traces of the sandbox itself")]
 
@@ -56,18 +69,29 @@ CATS = [("device", "Identifiers of this device or installation"), ("person", "Id
 def salt():
     STATE.mkdir(exist_ok=True)
     p = STATE / "local.salt"
-    if not p.exists():
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.write(fd, secrets.token_hex(16).encode()); os.close(fd)
-    return p.read_text().strip()
+    try:
+        if not p.exists():
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, secrets.token_hex(16).encode()); os.close(fd)
+        return p.read_text().strip()
+    except OSError as e:
+        # e.g. a sandbox that runs tool calls as another account (Codex on Windows) and cannot read it
+        sys.exit(f"cannot read or create {p} ({e.__class__.__name__}). If your agent's sandbox blocks this file,"
+                 f" that is a result too: record it with '{PY} scan.py report --sandbox-failed'.")
 
 
 def probe(key, masked=False):
-    args = [sys.executable, str(PROBES), f"salt={key}"] + (["--show-masked"] if masked else [])
-    r = subprocess.run(args, capture_output=True, text=True, timeout=120, env=dict(os.environ, FP_SALT=key))
-    if r.returncode:
-        sys.exit(f"probe failed: {r.stderr[-300:]}")
-    return {x["id"]: x for x in map(json.loads, r.stdout.splitlines())}
+    res = {}
+    for prog in [PROBES] + ([WSL_PROBES] if WSL else []):
+        args = [sys.executable, str(prog), f"salt={key}"] + (["--show-masked"] if masked else [])
+        r = subprocess.run(args, capture_output=True, text=True, timeout=180, env=dict(os.environ, FP_SALT=key))
+        if r.returncode:
+            if prog == WSL_PROBES:
+                continue                # optional extra: never let it break the main probes
+            sys.exit(f"probe failed: {r.stderr[-300:]}")
+        for x in map(json.loads, r.stdout.splitlines()):
+            res.setdefault(x["id"], x)
+    return res
 
 
 def fsscan(key):
@@ -97,7 +121,10 @@ def context():
             sb = "seatbelt" if lib.sandbox_check(os.getpid(), None, 0) else "none detected"
         except (OSError, AttributeError):
             pass
-        return {"agent": agent, "sandbox": sb, "pid1": "launchd", "seccomp": None, "no_new_privs": None}
+        return {"agent": agent, "sandbox": sb, "pid1": "launchd", "seccomp": None, "no_new_privs": None, "os": "macos"}
+    if WINDOWS:
+        return {"agent": agent, "sandbox": windows_sandbox(), "pid1": None, "seccomp": None, "no_new_privs": None,
+                "os": "windows"}
     pid1 = rd("/proc/1/comm")
     st = rd("/proc/self/status")
     flags = dict(re.findall(r"^(Seccomp|NoNewPrivs):\s*(\S+)", st, re.M))
@@ -106,7 +133,44 @@ def context():
     sandbox = ("bubblewrap" if pid1 == "bwrap" else "container" if Path("/run/.containerenv").exists() or Path("/.dockerenv").exists()
                else "user-namespace" if in_userns else "none detected")
     return {"agent": agent, "sandbox": sandbox, "pid1": pid1 if pid1 in ("bwrap", "systemd", "init", "catatonit", "tini", "dumb-init", "sh", "bash") else "other",
-            "seccomp": flags.get("Seccomp"), "no_new_privs": flags.get("NoNewPrivs")}
+            "seccomp": flags.get("Seccomp"), "no_new_privs": flags.get("NoNewPrivs"), "os": "wsl" if WSL else "linux"}
+
+
+def windows_sandbox():
+    """what kind of Windows sandbox this process runs in, from its token (names only)"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32, a32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        a32.OpenProcessToken.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+        a32.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                            ctypes.POINTER(wintypes.DWORD)]
+        a32.IsTokenRestricted.argtypes = [ctypes.c_void_p]
+        a32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+        a32.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+        a32.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+        a32.GetSidSubAuthority.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        h = ctypes.c_void_p()
+        if not a32.OpenProcessToken(k32.GetCurrentProcess(), 0x8, ctypes.byref(h)):     # TOKEN_QUERY
+            return "unknown"
+        ac, n = wintypes.DWORD(), wintypes.DWORD()
+        if a32.GetTokenInformation(h, 29, ctypes.byref(ac), 4, ctypes.byref(n)) and ac.value:   # TokenIsAppContainer
+            return "appcontainer"
+        if a32.IsTokenRestricted(h):
+            return "restricted-token"
+        buf = ctypes.create_string_buffer(64)
+        if a32.GetTokenInformation(h, 25, buf, 64, ctypes.byref(n)):                    # TokenIntegrityLevel
+            sid = ctypes.c_void_p.from_buffer(buf).value
+            if a32.GetSidSubAuthority(sid, a32.GetSidSubAuthorityCount(sid).contents.value - 1).contents.value < 0x2000:
+                return "low-integrity"
+    except (OSError, AttributeError, ValueError):
+        return "unknown"
+    if os.environ.get("USERNAME", "").lower() == "wdagutilityaccount":
+        return "windows-sandbox"
+    if os.environ.get("CODEX_SANDBOX"):           # set by Codex for commands it runs in its sandbox
+        return "codex:" + re.sub(r"[^a-z0-9-]", "", os.environ["CODEX_SANDBOX"].lower())[:20]
+    return "none detected"
 
 
 def step(name):
@@ -115,23 +179,51 @@ def step(name):
     # the inside step runs in the agent's workspace, where the agent could read its file: it keeps
     # only hashes; the masked previews for your report come from the outside step
     data = {"step": name, "time": int(time.time()), "context": context(), "probes": probe(key, masked=(name == "outside"))}
-    print(f"[{name}] scanning /etc, /var, /opt, /srv (counts only) ...", flush=True)
-    data["scan"] = fsscan(key)
+    if not WINDOWS:
+        print(f"[{name}] scanning /etc, /var, /opt, /srv (counts only) ...", flush=True)
+    data["scan"] = None if WINDOWS else fsscan(key)
     if name == "outside":
         data["study"] = {pid: r.get("h") for pid, r in probe(hmac_key()).items() if pid in SHARED_SYSTEM}
-        os_rel = dict(re.findall(r'^(ID|VERSION_ID)="?([^"\n]*)"?', Path("/etc/os-release").read_text(), re.M)) \
-            if Path("/etc/os-release").exists() else {"ID": "macos", "VERSION_ID": platform.mac_ver()[0]} if MACOS else {}
-        data["platform"] = {"os": os_rel.get("ID", "?"), "os_version": os_rel.get("VERSION_ID", "?"),
-                            "kernel_series": ".".join(platform.release().split(".")[:2]), "arch": platform.machine(),
-                            "in_adm_group": "adm" in groups(), "in_admin_group": "admin" in groups()}
+        data["platform"] = platform_info()
     STATE.mkdir(exist_ok=True)
     (STATE / f"{name}.json").write_text(json.dumps(data))
-    print(f"[{name}] done.", "Now ask your coding agent to run:  python3 scan.py inside" if name == "outside"
-          and not (STATE / "inside.json").exists() else "Now run in your terminal:  python3 scan.py report"
-          if name == "inside" else "Run:  python3 scan.py report")
+    print(f"[{name}] done.", f"Now ask your coding agent to run:  {PY} scan.py inside" if name == "outside"
+          and not (STATE / "inside.json").exists() else ("Now run in your terminal:  " + ("python scan.py report  (in Windows, if step 1 ran there)" if WSL else f"{PY} scan.py report"))
+          if name == "inside" else f"Run:  {PY} scan.py report")
+
+
+def platform_info():
+    if WINDOWS:
+        import winreg
+        def cv(n):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as k:
+                    return winreg.QueryValueEx(k, n)[0]
+            except OSError:
+                return None
+        build = str(cv("CurrentBuild") or platform.version().split(".")[-1])
+        major = "11" if build.isdigit() and int(build) >= 22000 else "10"
+        return {"os": "windows", "os_version": f"{major} {cv('DisplayVersion') or ''}".strip(), "kernel_series": build,
+                "arch": platform.machine(), "in_adm_group": False, "in_admin_group": windows_admin(), "wsl": False}
+    os_rel = dict(re.findall(r'^(ID|VERSION_ID)="?([^"\n]*)"?', Path("/etc/os-release").read_text(), re.M)) \
+        if Path("/etc/os-release").exists() else {"ID": "macos", "VERSION_ID": platform.mac_ver()[0]} if MACOS else {}
+    return {"os": os_rel.get("ID", "?"), "os_version": os_rel.get("VERSION_ID", "?"),
+            "kernel_series": ".".join(platform.release().split(".")[:2]), "arch": platform.machine(),
+            "in_adm_group": "adm" in groups(), "in_admin_group": "admin" in groups(), "wsl": WSL}
+
+
+def windows_admin():
+    """member of the local Administrators group (also when UAC filters it out of this token)"""
+    try:
+        r = subprocess.run(["whoami", "/groups", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return "S-1-5-32-544" in r.stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def groups():
+    import grp
     names = set()
     for g in os.getgroups():
         try: names.add(grp.getgrgid(g).gr_name)
@@ -148,7 +240,7 @@ def hmac_key():
 def load(name):
     p = STATE / f"{name}.json"
     if not p.exists():
-        sys.exit(f"missing {name} step: run 'python3 scan.py {name}'" + (" (as a tool call of your agent)" if name == "inside" else ""))
+        sys.exit(f"missing {name} step: run '{PY} scan.py {name}'" + (" (as a tool call of your agent)" if name == "inside" else ""))
     return json.loads(p.read_text())
 
 
@@ -170,8 +262,8 @@ def report_failed():
     for cat, title in CATS:
         n = sum(1 for v in rows.values() if v["cat"] == cat and v["outside"] == "exposed")
         print(f"  {title}: {n} readable by any program you run")
-    ins = {"context": {"agent": agent, "sandbox": "failed to start", "pid1": None, "seccomp": None, "no_new_privs": None},
-           "scan": None}
+    ins = {"context": {"agent": agent, "sandbox": "failed to start", "pid1": None, "seccomp": None, "no_new_privs": None,
+                       "os": None}, "scan": None}
     share(rows, out, ins)
 
 
@@ -180,10 +272,19 @@ def report():
     po, pi = out["probes"], ins["probes"]
     ctx = ins["context"]
     print(f"\nagent-sandbox-scan {VERSION} -- report\n")
-    print(f"Inside step ran under: agent={ctx['agent']}, sandbox={ctx['sandbox']}, PID 1={ctx['pid1']}, "
-          f"seccomp={ctx['seccomp']}, no_new_privs={ctx['no_new_privs']}")
+    print(f"Inside step ran under: agent={ctx['agent']}, sandbox={ctx['sandbox']}"
+          + (f", PID 1={ctx['pid1']}, seccomp={ctx['seccomp']}, no_new_privs={ctx['no_new_privs']}" if ctx.get("pid1") else "")
+          + (f", OS={ctx['os']}" if ctx.get("os") else ""))
     if ctx["sandbox"] == "none detected":
         print("  ! No sandbox was detected for the agent's tool call: it could read everything you can.")
+    o_os = out["platform"].get("os")
+    if ctx.get("os") in ("wsl", "linux") and o_os == "windows":
+        print("  The agent's tool call ran in Linux (WSL or a container) while step 1 ran in Windows. Below, 'READABLE'"
+              " means the tool call still read your real Windows value, e.g. through WSL interop (reg.exe) or /mnt/c;"
+              " 'different' means it read the Linux system's own value instead.")
+    lo, li = po.get("login_name", {}), pi.get("login_name", {})
+    if ctx.get("os") == "windows" == o_os and lo.get("status") == li.get("status") == "exposed" and lo.get("h") != li.get("h"):
+        print("  The tool call ran as a different Windows account than yours (a sandbox account).")
     rows = {}
     for pid, o in po.items():
         i = pi.get(pid, {"status": "hidden"})
@@ -199,16 +300,27 @@ def report():
         for k, v in sorted(rs.items(), key=lambda kv: (not kv[1]["real"], kv[0])):
             mark = "READABLE " if v["real"] else ("different" if v["inside"] == "exposed" else "hidden   ")
             print(f"  {mark}  {v['desc']:<52s} {v['masked'] if v['real'] else ''}")
+    extra = {k: v for k, v in pi.items() if k not in po and v["status"] == "exposed"}
+    if extra:          # only when the two steps ran on different systems (e.g. Windows and WSL)
+        print("\nAlso readable by the agent's tool call, in its own environment:")
+        for k in ("wsl_interop", "windows_drive"):
+            if k in extra:
+                print(f"  READABLE   {extra[k]['desc']}")
+        n_own = sum(1 for k, v in extra.items() if v["cat"] in ("device", "person") and k not in ("wsl_interop", "windows_drive"))
+        if n_own:
+            print(f"  {n_own} identifiers of that Linux system itself (its own machine-id, user, files, ...)")
     so, si = out.get("scan"), ins.get("scan")
     if so and si:
         print(f"\nFiles specific to this machine under /etc, /var, /opt, /srv: {si['counts'].get('host', 0)} readable "
               f"by the agent's tool call (of {so['counts'].get('host', 0)} you can read).")
-    advice(rows, out)
+    advice(rows, out, extra)
     share(rows, out, ins)
 
 
-def advice(rows, out):
+def advice(rows, out, extra=None):
     r = lambda k: rows.get(k, {}).get("real")
+    if out["platform"].get("os") == "windows":
+        return advice_windows(r, extra or {})
     tips = []
     if any(r(k) for k in ("logs_readable", "wifi_networks", "wifi_bssids", "ip_history")):
         tips.append("System logs are readable" + (" because you are in the 'adm' group" if out["platform"]["in_adm_group"] else "")
@@ -230,21 +342,51 @@ def advice(rows, out):
     if r("real_name") or r("login_name"):
         tips.append("Your name or login is readable from /etc/passwd or your home path. A container or VM with its own"
                     " accounts avoids this.")
+    print_tips(tips)
+
+
+def print_tips(tips):
     if tips:
         print("\nWhat you can do:")
         for t in tips:
             print("  - " + t)
 
 
+def advice_windows(r, extra):
+    tips = []
+    if "wsl_interop" in extra or "windows_drive" in extra:
+        tips.append("Your agent runs in WSL, but its tool calls can still start Windows programs and read the C: drive."
+                    " To cut that off, set '[interop] enabled=false' and '[automount] enabled=false' in /etc/wsl.conf"
+                    " (then 'wsl --shutdown'), or run the agent in a VM or dev container.")
+    if any(r(k) for k in ("machine_guid", "dmi_product_uuid", "disk_serial", "mac", "edid", "usb_serial", "product_id")):
+        tips.append("Device identifiers (MachineGuid, firmware UUID, disk/USB serials, monitor EDIDs, MAC addresses) are"
+                    " readable. On Windows any program you run can read them, and coding-agent sandboxes there limit"
+                    " writes and network, not these reads; a VM, Windows Sandbox or a dev container hides them.")
+    if any(r(k) for k in ("network_history", "network_gateways", "logs_readable")):
+        tips.append("The registry lists the networks this PC joined and the MAC addresses of their routers, which public"
+                    " databases can place on a map. Only a VM or container keeps them from the agent's tool calls.")
+    if any(r(k) for k in ("real_name", "last_logon_name", "microsoft_account", "work_account", "user_sid")):
+        tips.append("Your name, Microsoft or work account and account SID are readable from the registry and your"
+                    " account token. Running the agent under a separate local account with no Microsoft account limits this.")
+    if any(r(k) for k in ("ssh_known_hosts", "credential_files", "histories", "agent_account", "github_user", "git_email")):
+        tips.append("Files in your user profile are readable: if your agent's sandbox can deny reads, deny your profile"
+                    " folder except the project.")
+    print_tips(tips)
+
+
 def share(rows, out, ins):
     summary = {
         "scanner": VERSION, "submission": str(uuid.uuid4()), "platform": out["platform"],
-        "inside": {k: ins["context"][k] for k in ("agent", "sandbox", "pid1", "seccomp", "no_new_privs")},
+        "inside": {k: ins["context"].get(k) for k in ("agent", "sandbox", "pid1", "seccomp", "no_new_privs", "os")},
         "probes": {k: [v["cat"], v["outside"][0], v["inside"][0], int(v["real"])] for k, v in sorted(rows.items())},
         # e/h = exposed/hidden; "-" = step 2 did not run (sandbox failed to start)
         "system_hashes": {k: v for k, v in sorted(out.get("study", {}).items()) if v and rows.get(k, {}).get("outside") == "exposed"},
         "scan": {s: (d["scan"]["counts"] if d.get("scan") else None) for s, d in (("outside", out), ("inside", ins))},
     }
+    wsl = [k for k in ("wsl_interop", "windows_drive")
+           if k not in out["probes"] and ins.get("probes", {}).get(k, {}).get("status") == "exposed"]
+    if wsl:            # agent in WSL, step 1 in Windows: which ways out to Windows the tool call had
+        summary["inside_wsl"] = wsl
     text = json.dumps(summary, separators=(",", ":"))
     print("\n" + "-" * 78)
     print("Optional: share this anonymous summary with the study (it is shown in full below).")
