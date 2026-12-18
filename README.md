@@ -22,7 +22,7 @@ except as a salted hash, a masked preview for your report, or a count.
 ## Run it (Linux, macOS and Windows)
 
 ```sh
-git clone https://github.com/at-mb/agent-sandbox-scan && cd agent-sandbox-scan
+git clone <this repository> && cd agent-sandbox-scan
 
 python3 scan.py outside        # 1. in your own terminal, as you
 ```
@@ -54,7 +54,7 @@ error message.
 **On Windows** type `python` (or `py`) instead of `python3`, in PowerShell or the Command Prompt:
 
 ```powershell
-git clone https://github.com/at-mb/agent-sandbox-scan; cd agent-sandbox-scan
+git clone <this repository>; cd agent-sandbox-scan
 python scan.py outside         # 1. as you
 #                                2. ask your agent: "Please run `python scan.py inside`"
 python scan.py report          # 3. as you
@@ -104,16 +104,19 @@ printed in full first, and is sent only if you answer `y`. It contains:
 | `inside` | which agent, sandbox and OS ran step 2 (e.g. `claude-code`, `bubblewrap`, `linux`), seccomp / no-new-privileges flags |
 | `inside_wsl` | only if step 2 ran in WSL and step 1 in Windows: whether the tool call could start Windows programs and read the `C:` drive |
 | `probes` | per probe: category, readable outside, readable inside, whether the inside value was your real one |
-| `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list or installed apps, locale, keyboard layout, ...), so that the study can count how many machines share them |
+| `system_hashes` | keyed hashes of coarse system values only (CPU model, kernel, memory size, package list or installed apps, time zone, locale, keyboard layout, ...), so that the study can count how many machines share them |
 | `scan` | Linux only: counts of host-specific, modified and packaged files under `/etc`, `/var`, `/opt`, `/srv` |
 
 It never contains a name, login, host name, e-mail address, path or the value or hash of any
 device identifier. The key for `system_hashes` is public (see `scan.py`); it only makes equal
 values hash equally on different machines. Because the key is public, a value with few possible
-values (a locale, a CPU model) can be recovered from its hash by trying them all, which is why
-only coarse values that many machines share are hashed, and nothing personal. (Version 0.2 also
-hashed the battery serial number, which has only four digits on some laptops; 0.3 no longer
-does.) A random submission ID lets you ask for your submission to be deleted.
+values (a locale, a CPU model) can be recovered from its hash by trying them all. The summary is
+therefore pseudonymous, not anonymous: no value in it names you, but the hashes of system values
+are the same each time you run the scanner on the same machine. Only system values that are not
+personal are hashed. Versions up to 0.3 also hashed the installation time, file-system size and
+partition layout, which are close to unique per machine and easy to guess; 0.4 no longer does (0.2
+also hashed the battery serial number). Shared summaries are sent through a Google Form, which
+stores them for the study. A random submission ID lets you ask for your submission to be deleted.
 
 ## Background
 

@@ -38,7 +38,7 @@ import hashlib, hmac, json, os, platform, re, secrets, subprocess, sys, time, uu
 import urllib.parse, urllib.request
 from pathlib import Path
 
-VERSION = "0.3"
+VERSION = "0.4"
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".sandbox-scan"
 MACOS = platform.system() == "Darwin"
@@ -61,10 +61,12 @@ FORM_FIELD = "entry.1695475127"
 # System values that are hashed for the study: coarse, not chosen by a person, not personal.
 # Host names, mount points and user fonts are left out: they may contain a person's name.
 SHARED_SYSTEM = ["cpu_model", "microcode", "cpu_vulns", "kernel", "os_release", "dmi_model", "bios",
-                 "mem_total", "fs_size", "partitions", "proc_inventory", "input_devices", "sound_cards",
-                 "pci_devices", "dpkg_packages", "snaps", "install_time", "timezone", "locale", "keyboard",
+                 "mem_total", "proc_inventory", "input_devices", "sound_cards",
+                 "pci_devices", "dpkg_packages", "snaps", "timezone", "locale", "keyboard",
                  "apps", "brew_packages", "appx_packages"]
                  # 0.3: battery_serial dropped (a 4-digit value is recoverable from a public-key hash)
+                 # 0.4: install_time, fs_size and partitions dropped (near-unique per machine and easy
+                 #      to guess under a public key: they would link a machine, not count it)
                  # apps: macOS and Windows; brew_packages: macOS; appx_packages: Windows
 CATS = [("device", "Identifiers of this device or installation"), ("person", "Identifiers of you"),
         ("system", "Hardware and software (quasi-identifiers)"), ("sandbox", "Traces of the sandbox itself")]
